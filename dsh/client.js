@@ -1892,6 +1892,59 @@ function apply(ctx) {
         }
         // 2026-11-30 重构：右侧常驻详情栏（参考 Attio 客户对象页）。
         //   点行里的「档案 · SOP」把 sopId 设上，详情在右栏显示，列表行不动、不内联展开。
+        // 2026-11-30（用户 m03012「一直加载中的是啥」）：右栏被点开时（含在 AI 里点客户）只设了 sopId 没拉数据，
+        //   面板就永久停在「加载中…」。这里统一补一次：sopId 有值但 sopData 为空或不是这个客户 → 拉一次。
+        useEffect(function () {
+          if (!sopId) return
+          if (sopData && sopData.id === sopId && sopData.ok) return
+          try { loadSop(sopId) } catch (e) {}
+        }, [sopId])
+        // 2026-11-30（用户 m03012「建议这里放必跟或者明确了今日要跟进的高价值客户」）：
+        //   右栏没选中客户时不再放空白/「请选一个」，直接给今日必跟清单——S/A 优先，逾期/今天到期的排前面。
+        function mustFollowPane() {
+          const cands = []
+          const seen = {}
+          const add = (arr) => { if (!Array.isArray(arr)) return; for (let i = 0; i < arr.length; i++) { const x = arr[i]; if (!x || !x.id || seen[x.id]) continue; seen[x.id] = 1; cands.push(x) } }
+          add(tday); add(tasks && tasks.overdue); add(ad); add(sna); add(upc); add(pend)
+          const rank = { S: 0, A: 1, B: 2, C: 3 }
+          const score = (c) => {
+            const lv = rank[c.level]
+            const due = String(c.next || '')
+            const urgent = /逾期/.test(due) ? 0 : (due === '今天' ? 1 : 2)
+            return (lv === undefined ? 4 : lv) * 10 + urgent
+          }
+          cands.sort((a, b) => score(a) - score(b))
+          const list = cands.slice(0, 12)
+          const head = React.createElement('div', { style: { padding: '12px 14px 6px', flexShrink: 0 } },
+            React.createElement('div', { style: { display: 'flex', alignItems: 'baseline', gap: 8 } },
+              React.createElement('span', { style: { fontSize: 15, fontWeight: 650, letterSpacing: '-.014em' } }, '今日必跟'),
+              React.createElement('span', { style: { fontSize: 10.5, color: THEME.text3 } }, 'S/A 优先 · 逾期/今天到期排前')),
+            React.createElement('div', { style: { fontSize: 11.5, color: THEME.text2, marginTop: 3 } }, '点任意一行 → 看这个客户的档案与 SOP 轨迹'))
+          const body = list.length
+            ? list.map(function (c, idx) {
+              const stale = /逾期/.test(String(c.next || ''))
+              return React.createElement('div', {
+                key: 'mf-' + c.id,
+                className: 'sl-row',
+                onClick: function () { try { loadSop(c.id) } catch (e) {} },
+                title: '看 ' + (c.name || '') + ' 的档案与 SOP',
+                style: { cursor: 'pointer', borderLeft: '3px solid ' + (stale ? THEME.danger : (c.next === '今天' ? THEME.warn : 'transparent')) },
+              },
+                React.createElement('span', { style: { width: 24, flexShrink: 0, textAlign: 'right', fontSize: 11, color: THEME.text3, fontVariantNumeric: 'tabular-nums' } }, String(idx + 1).padStart(2, '0')),
+                React.createElement('div', { style: { flex: '1 1 130px', minWidth: 0 } },
+                  React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+                    React.createElement('span', { style: { fontSize: 12.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, c.name || '(无名称)'),
+                    levelChip(c.level), stageTag(c)),
+                  React.createElement('div', { style: { fontSize: 10.5, color: THEME.text2, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                    [(c.contact && c.contact !== '匿名注册' ? c.contact : ''), maskPhone(c.phone), (c.city && c.city !== '未知' ? c.city : '')].filter(Boolean).join(' · '))),
+                React.createElement('span', { style: { fontSize: 11, flexShrink: 0, color: stale ? THEME.danger : (c.next === '今天' ? THEME.warn : THEME.text2) } },
+                  stale ? '逾期 ' + String(c.next).replace('逾期', '').trim() : (c.next || '')))
+            })
+            : React.createElement('div', { style: { padding: '8px 14px', fontSize: 12, color: THEME.text3 } }, '今天没有到期的客户：点「🔄 刷新」拉一次，或到客户页挑一个。')
+          return React.createElement('div', { key: 'dp', style: { width: 420, flexShrink: 0, borderLeft: '1px solid ' + THEME.border, background: THEME.bg, display: 'flex', flexDirection: 'column', minHeight: 0 } },
+            head,
+            React.createElement('div', { className: 'sl-scroll', style: { flex: 1, minHeight: 0, overflow: 'auto', padding: '2px 8px 10px' } }, body))
+        }
         function custLists() {
           const out = []
           const push = (x) => { if (Array.isArray(x)) out.push(x) }
@@ -1942,8 +1995,14 @@ function apply(ctx) {
           return id ? findCust(id) : null
         }
         function detailPane() {
-          const tid = sopId || defaultCustId()
+          const tid = sopId
           const c = tid ? findCust(tid) : null
+          if (!c) {
+            return React.createElement('div', { key: 'dp', style: { width: 420, flexShrink: 0, borderLeft: '1px solid ' + THEME.border, background: THEME.bg, display: 'flex', flexDirection: 'column', minHeight: 0 } },
+              mustFollowPane(),
+              React.createElement('div', { key: 'dockbox', style: { flexShrink: 0, height: 286, borderTop: '1px solid ' + THEME.border, display: 'flex', minHeight: 0 } },
+                React.createElement(AiDock, { key: 'aidock', curId: '', screen: tab, onWritten: refreshAfterWrite, onOpenCustomer: function (id) { try { loadSop(String(id || '')) } catch (e) {} } })))
+          }
           return React.createElement('div', { key: 'dp', style: { width: 420, flexShrink: 0, borderLeft: '1px solid ' + THEME.border, background: THEME.bg, display: 'flex', flexDirection: 'column', minHeight: 0 } },
             // 头：客户名 + 等级 + 阶段 + 进度
             React.createElement('div', { style: { padding: '12px 14px 8px', flexShrink: 0 } },
@@ -1970,11 +2029,11 @@ function apply(ctx) {
             // 中：档案 + SOP 轨迹（可滚）
             React.createElement('div', { className: 'sl-scroll', style: { flex: 1, minHeight: 0, overflow: 'auto', padding: '0 14px 10px' } },
               c ? profileCard(c) : null,
-              c ? sopPanel(c) : React.createElement('div', { style: { fontSize: 12, color: THEME.text3, padding: '10px 0' } }, '还没有队列数据：点「🔄 刷新」拉一次；或点客户表任意一行。'),
+              sopPanel(c),
             ),
             // 底：内嵌 AI 助手（原来在左侧独立 380px 列，按设计稿收到这里）
             React.createElement('div', { key: 'dockbox', style: { flexShrink: 0, height: 286, borderTop: '1px solid ' + THEME.border, display: 'flex', minHeight: 0 } },
-              React.createElement(AiDock, { key: 'aidock', curId: (tid || tipId || ''), screen: tab, onWritten: refreshAfterWrite, onOpenCustomer: function (id) { try { setSopId(String(id || '')) } catch (e) {} } })),
+              React.createElement(AiDock, { key: 'aidock', curId: (tid || tipId || ''), screen: tab, onWritten: refreshAfterWrite, onOpenCustomer: function (id) { try { loadSop(String(id || '')) } catch (e) {} } })),
           )
         }
 
@@ -2005,7 +2064,12 @@ function apply(ctx) {
           const dueColor = isOverdue ? THEME.danger : (due === '今天' ? THEME.warn : THEME.text2)
           const rowEl = React.createElement('div', {
             className: 'sl-row',
-            style: { borderLeft: '3px solid ' + (isOverdue ? THEME.danger : (due === '今天' ? THEME.warn : 'transparent')), background: showSop ? THEME.accentBg : 'transparent' },
+            // 2026-11-30：点整行 → 右栏打开这个客户（设计稿里行是可选中的，Tab 键流也只认行）
+            onClick: function (e) {
+              if (e && e.target && e.target.tagName === 'BUTTON') return
+              try { loadSop(c.id) } catch (err) {}
+            },
+            style: { cursor: 'pointer', borderLeft: '3px solid ' + (isOverdue ? THEME.danger : (due === '今天' ? THEME.warn : 'transparent')), background: showSop ? THEME.accentBg : 'transparent' },
           },
             React.createElement('span', { style: { width: 24, flexShrink: 0, textAlign: 'right', fontSize: 11, color: THEME.text3, fontVariantNumeric: 'tabular-nums', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' } }, (ordOf(c) ? String(ordOf(c)).padStart(2, '0') : '')),
             React.createElement('div', { style: { flex: '1 1 170px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 } },
