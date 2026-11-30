@@ -1927,24 +1927,54 @@ function apply(ctx) {
           if (d.length !== 11) return d
           return d.slice(0, 3) + ' **** ' + d.slice(7)
         }
+        // 2026-11-30 重构（对齐设计稿）：右栏**常驻**，默认看当前队列第一个客户；底部内嵌 AI 助手输入条。
+        //   点行里的「档案 · SOP」把 sopId 设上；点 ✕ 回到默认（不会把右栏收成空白）。
+        function defaultCustId() {
+          const cands = [tday, upc, pend, (tasks && tasks.overdue) || []]
+          for (let i = 0; i < cands.length; i++) {
+            const arr = cands[i]
+            if (Array.isArray(arr)) for (let j = 0; j < arr.length; j++) if (arr[j] && arr[j].id) return arr[j].id
+          }
+          return ''
+        }
+        function detailTarget() {
+          const id = sopId || defaultCustId()
+          return id ? findCust(id) : null
+        }
         function detailPane() {
-          if (!sopId) return null
-          const c = findCust(sopId)
-          if (!c) return React.createElement('div', { key: 'dp', style: { width: 360, flexShrink: 0, borderLeft: '1px solid ' + THEME.border, padding: 16, color: THEME.text2, fontSize: 12 } }, '详情加载中…')
-          return React.createElement('div', { key: 'dp', className: 'sl-scroll', style: { width: 390, flexShrink: 0, borderLeft: '1px solid ' + THEME.border, background: THEME.bg, overflow: 'auto', padding: '14px 14px 22px' } },
-            React.createElement('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 10 } },
-              React.createElement('div', { style: { flex: 1, minWidth: 0 } },
-                React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
-                  React.createElement('span', { style: { fontSize: 15, fontWeight: 650, letterSpacing: '-.01em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, c.name || '(无名称)'),
-                  levelChip(c.level)),
-                React.createElement('div', { style: { fontSize: 11.5, color: THEME.text2, marginTop: 3 } },
-                  [c.contact, maskPhone(c.phone), (c.city && c.city !== '未知' ? c.city : '')].filter(Boolean).join(' · '),
-                  c.phone ? null : React.createElement('span', { style: { color: THEME.warn, marginLeft: 6 } }, '缺手机号')),
+          const tid = sopId || defaultCustId()
+          const c = tid ? findCust(tid) : null
+          return React.createElement('div', { key: 'dp', style: { width: 420, flexShrink: 0, borderLeft: '1px solid ' + THEME.border, background: THEME.bg, display: 'flex', flexDirection: 'column', minHeight: 0 } },
+            // 头：客户名 + 等级 + 阶段 + 进度
+            React.createElement('div', { style: { padding: '12px 14px 8px', flexShrink: 0 } },
+              React.createElement('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8 } },
+                React.createElement('div', { style: { flex: 1, minWidth: 0 } },
+                  React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+                    React.createElement('span', { style: { fontSize: 16, fontWeight: 650, letterSpacing: '-.014em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, c ? (c.name || '(无名称)') : '选一个客户看详情'),
+                    c ? levelChip(c.level) : null,
+                    c ? stageTag(c) : null),
+                  c ? React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 5 } },
+                    React.createElement('div', { style: { flex: 1, height: 3, borderRadius: 99, background: THEME.chipBg, overflow: 'hidden' } },
+                      React.createElement('div', { style: { width: Math.max(4, Math.min(100, Math.round((Number(c.stageSeq || 0) / 13) * 100)) + '%'), height: '100%', background: THEME.accent, opacity: .85 } })),
+                    React.createElement('span', { style: { fontSize: 10, color: THEME.text3, fontVariantNumeric: 'tabular-nums', flexShrink: 0 } }, (c.stageSeq || 0) + ' / 13')) : null,
+                  c ? React.createElement('div', { style: { fontSize: 11.5, color: THEME.text2, marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                    React.createElement('span', { style: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: THEME.phone, letterSpacing: '.02em' } }, maskPhone(c.phone)),
+                    c.contact ? React.createElement('span', null, c.contact) : null,
+                    (c.city && c.city !== '未知') ? React.createElement('span', null, c.city) : null,
+                    c.status ? React.createElement('span', { style: { color: THEME.text3 } }, c.status) : null,
+                    c.phone ? null : React.createElement('span', { style: { color: THEME.warn } }, '缺手机号')) : null,
+                ),
+                React.createElement('button', { onClick: () => setSopId(null), title: '回到默认客户', style: { background: 'transparent', border: 'none', color: THEME.text3, fontSize: 15, cursor: 'pointer', padding: 2, flexShrink: 0 } }, '✕'),
               ),
-              React.createElement('button', { onClick: () => setSopId(null), title: '收起详情', style: { background: 'transparent', border: 'none', color: THEME.text3, fontSize: 15, cursor: 'pointer', padding: 2, flexShrink: 0 } }, '✕'),
             ),
-            profileCard(c),
-            sopPanel(c),
+            // 中：档案 + SOP 轨迹（可滚）
+            React.createElement('div', { className: 'sl-scroll', style: { flex: 1, minHeight: 0, overflow: 'auto', padding: '0 14px 10px' } },
+              c ? profileCard(c) : null,
+              c ? sopPanel(c) : React.createElement('div', { style: { fontSize: 12, color: THEME.text3, padding: '10px 0' } }, '还没有队列数据：点「🔄 刷新」拉一次；或点客户表任意一行。'),
+            ),
+            // 底：内嵌 AI 助手（原来在左侧独立 380px 列，按设计稿收到这里）
+            React.createElement('div', { key: 'dockbox', style: { flexShrink: 0, height: 286, borderTop: '1px solid ' + THEME.border, display: 'flex', minHeight: 0 } },
+              React.createElement(AiDock, { key: 'aidock', curId: (tid || tipId || ''), screen: tab, onWritten: refreshAfterWrite, onOpenCustomer: function (id) { try { setSopId(String(id || '')) } catch (e) {} } })),
           )
         }
 
@@ -1956,6 +1986,17 @@ function apply(ctx) {
         function actStyle(active) {
           return { padding: '3px 7px', borderRadius: 6, cursor: 'pointer', fontSize: 11.5, lineHeight: '16px', flexShrink: 0, border: '1px solid ' + (active ? THEME.accentBd : THEME.border), background: active ? THEME.accentBg : 'transparent', color: active ? THEME.accent : THEME.text2 }
         }
+        // 2026-11-30（对齐设计稿）：行首序号（01/02…），按当前各队列的排列顺序算，只是视觉定位，不参与任何判断。
+        function ordOf(c) {
+          const lists = custLists()
+          let base = 0
+          for (let i = 0; i < lists.length; i++) {
+            const k = lists[i].indexOf(c)
+            if (k >= 0) return base + k + 1
+            base += lists[i].length
+          }
+          return 0
+        }
         // 2026-11-30 重构：安静的队列行（参考 Linear）。颜色只给状态，操作 hover 才出现。
         function row(c, isOverdue, tipId, tipData, loadClientTip, setTipId) {
           const showTip = tipId === c.id
@@ -1966,6 +2007,7 @@ function apply(ctx) {
             className: 'sl-row',
             style: { borderLeft: '3px solid ' + (isOverdue ? THEME.danger : (due === '今天' ? THEME.warn : 'transparent')), background: showSop ? THEME.accentBg : 'transparent' },
           },
+            React.createElement('span', { style: { width: 24, flexShrink: 0, textAlign: 'right', fontSize: 11, color: THEME.text3, fontVariantNumeric: 'tabular-nums', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' } }, (ordOf(c) ? String(ordOf(c)).padStart(2, '0') : '')),
             React.createElement('div', { style: { flex: '1 1 170px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 } },
               React.createElement('span', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
                 React.createElement('span', { style: { fontWeight: 600, fontSize: 13, letterSpacing: '-.006em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, c.name || '(无名称)'),
@@ -2392,11 +2434,14 @@ function apply(ctx) {
               React.createElement('span', { style: { fontSize: 13.5, fontWeight: 650, letterSpacing: '-.01em', fontFamily: SERIES_STYLE.FONT } }, PLUGIN_LABEL),
               React.createElement('span', { style: { fontSize: 10.5, color: THEME.text3, letterSpacing: '.02em' } }, 'AI-CRM · 本机数据'),
             ),
+            React.createElement('span', { key: 'hmid', style: { fontSize: 12, color: THEME.text2, marginLeft: 6, paddingLeft: 10, borderLeft: '1px solid ' + THEME.border, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 320 } },
+              ({ tasks: '今日作战', query: '客户', contract: '合同', focus: '重点跟进', cold: '挂起冷备', pending: '待定跟进', first: '待首触', standard: '标品成交', custom: '定制开发' }[tab] || '今日作战') + ' · ' + (tasks && tasks.today ? tasks.today : '')),
             React.createElement('button', { onClick: toggleFloat, title: float ? '还原为全屏（也可双击标题栏）' : '悬浮为小窗：标题栏拖位置、四边四角拖大小（双击标题栏切换）', style: btn(false) }, float ? '🖥 还原' : '🪟 悬浮'),
             // 2026-10-15 用户定（原话「这个不独立展示，属于sale插件的内置功能」）：通话记录台从侧边栏下线，
             //   挪进本面板标题栏——同一个 handler（liveLaunch），样式走系列控件 btn(...)，不再用侧边栏那套入口样式。
             React.createElement('button', { onClick: () => liveLaunch(LIVE.customer), title: LIVE.listening ? ('通话记录台（正在录音，已转 ' + LIVE.lines.length + ' 段）') : '通话记录台：电话开外放 → 本机实时转写 + 该接的话 + 结束出跟进记录', style: btn(!!LIVE.listening) }, LIVE_ENTRY_LABEL),
             // 2026-11-10 开源化：设置入口（数据目录 / 模型通道 / RAG / 公司与产品 + 只读诊断）
+            React.createElement('input', { key: 'hsearch', className: 'sl-input', value: searchKw, placeholder: '搜索 客户 / 手机号 / 公司', onChange: (e) => setSearchKw(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter') { setTab('query'); doSearch(searchKw) } }, style: { width: 190, marginLeft: 8, background: THEME.chipBg, border: '1px solid ' + THEME.border, borderRadius: 7, padding: '5px 9px', color: THEME.text1, fontSize: 11.5, outline: 'none' } }),
             React.createElement('button', { onClick: () => openPanel(), title: '设置：数据目录、模型通道、RAG 开关、公司与产品（附只读诊断）', style: btn(!!panelOpen) }, '⚙ 设置'),
             React.createElement('span', { style: { flex: 1 } }),
             React.createElement('button', { onClick: closeBoard, title: '关闭', style: btn(false) }, '✕'),
@@ -2404,23 +2449,17 @@ function apply(ctx) {
           // 2026-10-15 系列化（UI规范 §4 骨架）：标题栏只留「标题 + 开关 + ✕」；页签/工具条另起一行，
           //   与 dsh-flow / dsh-growth 同一骨架（gap:6 / padding:'6px 10px' / 可换行 / 下边框）。
           React.createElement('div', { key: 'tb', style: { display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', flexWrap: 'wrap', borderBottom: '1px solid var(--border-weak, rgba(128,128,128,.2))', flexShrink: 0 } },
+            // 2026-11-30 重构（对齐设计稿）：一级导航压成 5 个（今日作战 / 客户 / 管道 / 合同 / 资料）；
+            //   六分类从二级行进（点「管道」后出现，见下面的 bucket chips）。
             React.createElement('button', { onClick: () => { setTab('tasks'); loadTasks() }, className: 'sl-tab' + (tab === 'tasks' ? ' on' : ''), style: btn(tab === 'tasks') },
-              '今日任务',
-              // 2026-10-08 用户定：锚点到期 = 红点（在任何页签都看得见，自己冒出来）
-              // 2026-10-10：红点 = 锚点到期 + 停住没锚点（后者是前者没素材的根因，一并让他看见）
+              '今日作战',
               (ad.length + sna.length) ? React.createElement('span', { style: { marginLeft: 5, fontSize: 10, fontWeight: 700, color: '#fff', background: THEME.danger, borderRadius: 8, padding: '0 5px' } }, String(ad.length + sna.length)) : null),
-            // 2026-10-13 用户定（导航栏六分类，顺序即梯度：SS 最高 → C 最低）：
-            //   今日任务 ｜ 待首触(不定级) ｜ 挂起冷备(C) ｜ 待定跟进(B) ｜ 重点跟进(A) ｜ 标品成交(S) ｜ 定制开发(SS) ｜ 合同管理(台账) ｜ 查询指导(=客户查询+销售指导)
-            //   六类互斥且穷尽（服务端 bucketOf 算，全部 850 个客户必落一类）；汇总统计从顶部撤下，入口移进「今日任务」页底部
-            React.createElement('button', { onClick: () => { setTab('first'); loadBucketPage('first') }, className: 'sl-tab' + (tab === 'first' ? ' on' : ''), style: btn(tab === 'first') }, '待首触'),
-            React.createElement('button', { onClick: () => { setTab('cold'); loadCold() }, className: 'sl-tab' + (tab === 'cold' ? ' on' : ''), style: btn(tab === 'cold') }, '挂起冷备'),
-            React.createElement('button', { onClick: () => { setTab('pending'); loadBucketPage('pending') }, className: 'sl-tab' + (tab === 'pending' ? ' on' : ''), style: btn(tab === 'pending') }, '待定跟进'),
-            React.createElement('button', { onClick: () => { setTab('focus'); loadFocus() }, className: 'sl-tab' + (tab === 'focus' ? ' on' : ''), style: btn(tab === 'focus') }, '重点跟进'),
-            React.createElement('button', { onClick: () => { setTab('standard'); loadBucketPage('standard') }, className: 'sl-tab' + (tab === 'standard' ? ' on' : ''), style: btn(tab === 'standard') }, '标品成交'),
-            React.createElement('button', { onClick: () => { setTab('custom'); loadBucketPage('custom') }, className: 'sl-tab' + (tab === 'custom' ? ' on' : ''), style: btn(tab === 'custom') }, '定制开发'),
-            // 2026-10-15 新增第 8 页签「合同管理」（台账/生成/初审/管理动作；文件只在本机出、只在本机读）
-            React.createElement('button', { onClick: () => { setTab('contract'); contractLoad() }, className: 'sl-tab' + (tab === 'contract' ? ' on' : ''), style: btn(tab === 'contract') }, '合同管理'),
-            React.createElement('button', { onClick: () => setTab('query'), className: 'sl-tab' + (tab === 'query' ? ' on' : ''), style: btn(tab === 'query') }, '查询指导'),
+            React.createElement('button', { onClick: () => setTab('query'), className: 'sl-tab' + (tab === 'query' ? ' on' : ''), style: btn(tab === 'query') },
+              '客户',
+              tasks && tasks.total ? React.createElement('span', { style: { marginLeft: 5, fontSize: 10, color: THEME.text3, fontVariantNumeric: 'tabular-nums' } }, String(tasks.total)) : null),
+            React.createElement('button', { onClick: () => { setTab('focus'); loadFocus() }, className: 'sl-tab' + (['focus', 'standard', 'custom', 'pending', 'first', 'cold'].indexOf(tab) >= 0 ? ' on' : ''), style: btn(['focus', 'standard', 'custom', 'pending', 'first', 'cold'].indexOf(tab) >= 0) }, '管道'),
+            React.createElement('button', { onClick: () => { setTab('contract'); contractLoad() }, className: 'sl-tab' + (tab === 'contract' ? ' on' : ''), style: btn(tab === 'contract') }, '合同'),
+            React.createElement('button', { onClick: () => setTab('query'), className: 'sl-tab' + (tab === 'query' ? ' on' : ''), style: btn(false) }, '资料'),
             React.createElement('span', { style: { flex: 1 } }),
             // 2026-09-29 用户要求：手动刷新键（我这边改了数据，不用关面板重开；不动 hook 序号）
             React.createElement('button', { key: 'rf', onClick: () => {
@@ -2442,13 +2481,57 @@ function apply(ctx) {
               React.createElement('input', { type: 'range', min: 20, max: 100, step: 5, value: Math.round(opacity * 100), onChange: (e) => setOpacity(Number(e.target.value) / 100), style: { width: 64, accentColor: THEME.blue } }),
             ) : null,
           ),
+          // 2026-11-30：管道的二级分类行（六分类 + 待首触；点一下切到该桶）
+          (['focus', 'standard', 'custom', 'pending', 'first', 'cold'].indexOf(tab) >= 0)
+            ? React.createElement('div', { key: 'chips', style: { display: 'flex', alignItems: 'center', gap: 6, padding: '0 10px 6px', flexWrap: 'wrap' } },
+              [['first', '待首触'], ['cold', '挂起冷备'], ['pending', '待定跟进'], ['focus', '重点跟进'], ['standard', '标品成交'], ['custom', '定制开发']].map(function (it) {
+                const on = tab === it[0]
+                return React.createElement('button', {
+                  key: 'chip-' + it[0],
+                  onClick: function () { setTab(it[0]); if (it[0] === 'focus') loadFocus(); else if (it[0] === 'cold') loadCold(); else loadBucketPage(it[0]) },
+                  style: { padding: '3px 9px', borderRadius: 99, fontSize: 11, cursor: 'pointer', border: '1px solid ' + (on ? THEME.accentBd : THEME.border), background: on ? THEME.accentBg : 'transparent', color: on ? THEME.accent : THEME.text2 },
+                }, it[1])
+              }),
+            ) : null,
           // 2026-10-21（用户 m01480 / m02018）：内容区改成「内容 + AI 对话框」两栏。
           //   2026-10-22（用户 m00521）：AI 对话框从**右侧挪到左侧** —— 老大原话「把AI助手对话框调到由整个面板的右侧调整到左侧」，
           //   所以下面 cw 里第一个子元素就是 AiDock（左侧栏），内容区跟在后边。只换顺序 + 边框朝向，别的逻辑不动。
           //   AiDock 自己带 state，不动本组件的 hook 序号；不写库，只把 sales_log 指令发进对话。
           React.createElement('div', { key: 'cw', style: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'row' } },
           // 左侧 AI 对话框（m01480 建于右侧，2026-10-22 m00521 挪到左侧）。curId：把当前展开的 SOP / 跟进提示客户带给 AI，让它看得到这个人的档案
-          React.createElement(AiDock, { key: 'aidock', curId: (sopId || tipId || ''), screen: tab, onWritten: refreshAfterWrite, onOpenCustomer: function (id) { try { setSopId(String(id || '')) } catch (e) {} } }),
+          // 2026-11-30 重构（对齐设计稿）：左侧图标导航条（54px），点击＝切页签。
+          React.createElement('div', { key: 'rail', style: { width: 54, flexShrink: 0, borderRight: '1px solid ' + THEME.border, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '8px 0', background: THEME.bg } },
+            React.createElement('div', { style: { width: 30, height: 30, borderRadius: 8, marginBottom: 6, background: THEME.accentBg, border: '1px solid ' + THEME.accentBd, display: 'flex', alignItems: 'center', justifyContent: 'center', color: THEME.accent, fontSize: 13, fontWeight: 700 } }, '≡'),
+            [['tasks', '今日作战'], ['query', '客户'], ['focus', '管道'], ['contract', '合同'], ['query', '资料']].map(function (it, ix) {
+              const on = (tab === it[0]) || (it[0] === 'focus' && ['focus', 'standard', 'custom', 'pending', 'first', 'cold'].indexOf(tab) >= 0)
+              const icon = ix === 1
+                ? React.createElement('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4 },
+                  React.createElement('circle', { cx: 6, cy: 5, r: 2.4 }), React.createElement('path', { d: 'M1.6 13.4c0-2.4 1.9-4.2 4.4-4.2s4.4 1.8 4.4 4.2' }),
+                  React.createElement('path', { d: 'M11 4.2a2.2 2.2 0 0 1 0 4.3M12 13.4c0-1.8-.6-3.2-1.6-4' }))
+                : ix === 2
+                ? React.createElement('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4 },
+                  React.createElement('path', { d: 'M2 2.6h12L9.2 8v5.4L6.8 12V8z' }))
+                : ix === 3
+                ? React.createElement('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4 },
+                  React.createElement('path', { d: 'M3.4 1.8h5.2l3.6 3.6v8.8H3.4z' }), React.createElement('path', { d: 'M8.4 1.9v3.6h3.7' }))
+                : ix === 4
+                ? React.createElement('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4 },
+                  React.createElement('path', { d: 'M2.6 2.4h4.2c.9 0 1.6.7 1.6 1.6v9.6c0-.9-.7-1.6-1.6-1.6H2.6z' }), React.createElement('path', { d: 'M13.4 2.4H9.2c-.9 0-1.6.7-1.6 1.6v9.6c0-.9.7-1.6 1.6-1.6h4.2z' }))
+                : React.createElement('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4 },
+                  React.createElement('path', { d: 'M2.4 4.2h11.2M2.4 8h11.2M2.4 11.8h7.2' }))
+              return React.createElement('button', {
+                key: 'rail-' + ix,
+                title: it[1],
+                onClick: function () {
+                  if (it[0] === 'tasks') { setTab('tasks'); loadTasks() }
+                  else if (it[0] === 'focus') { setTab('focus'); loadFocus() }
+                  else if (it[0] === 'contract') { setTab('contract'); contractLoad() }
+                  else setTab('query')
+                },
+                style: { width: 34, height: 34, borderRadius: 8, border: '1px solid ' + (on ? THEME.accentBd : 'transparent'), background: on ? THEME.accentBg : 'transparent', color: on ? THEME.accent : THEME.text3, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 },
+              }, icon)
+            }),
+          ),
           React.createElement('div', { key: 'cwrap', style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'row' } },
           React.createElement('div', { key: 'c', className: 'sl-scroll', style: { flex: 1, minWidth: 0, overflow: 'auto', padding: '14px 16px' } },
             // 2026-11-10 开源化：初始化完成后的一句话说回执（可关掉；不放成弹窗，不打断看板操作）
