@@ -1802,24 +1802,35 @@ function apply(ctx) {
         // SOP 时间轴面板: 13 段漏斗(每段下挂该段的跟进记录) + 出口段 + 未标注段
         function sopPanel(c) {
           const d = sopData
-          const boxStyle = { marginTop: 4, padding: '8px 10px', background: 'rgba(80,120,255,.05)', borderRadius: 6, border: '1px solid rgba(80,120,255,.2)', fontSize: 12 }
+          const boxStyle = { marginBottom: 12, padding: '10px 12px 12px', background: THEME.bg, borderRadius: 9, border: '1px solid ' + THEME.border, fontSize: 12 }
           if (!d) return React.createElement('div', { style: boxStyle }, '加载中…')
           if (!d.ok) return React.createElement('div', { style: boxStyle }, 'SOP 加载失败: ' + (d.error || ''))
           const sop = d.sop || {}
           // 2026-11-11（1.3.0）：每条跟进右侧给「归段」下拉——老数据没写阶段的，直接在 SOP 里点一下归位。
-          const recLine = (r, i) => React.createElement('div', { key: 'r' + i, style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: THEME.text2, lineHeight: 1.5, paddingLeft: 10 } },
-            React.createElement('span', { style: { flex: 1, minWidth: 0, wordBreak: 'break-word', overflowWrap: 'anywhere' } },
-              '📋 ' + String(r.date || '').slice(5) + ' ' + (r.what || '')),
+          const recLine = (r, i) => React.createElement('div', { key: 'r' + i, style: { display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 11, color: THEME.text2, lineHeight: 1.55, padding: '2px 0 2px 2px' } },
+            React.createElement('span', { style: { flexShrink: 0, color: THEME.text3, fontVariantNumeric: 'tabular-nums', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 10.5 } }, String(r.date || '').slice(5)),
+            React.createElement('span', { style: { flex: 1, minWidth: 0, wordBreak: 'break-word', overflowWrap: 'anywhere' } }, (r.what || '')),
             stageFixSelect(c, r))
-          const stageBlock = (s) => React.createElement('div', { key: (s.exit ? 'x-' : 'm-') + s.stage, style: { padding: '4px 8px', borderRadius: 6, background: s.current ? 'rgba(80,120,255,.10)' : 'transparent', border: s.current ? '1px solid rgba(80,120,255,.35)' : '1px solid transparent' } },
-            React.createElement('div', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, fontWeight: s.current ? 700 : 500 } },
-              React.createElement('span', { style: { color: s.exit ? THEME.danger : THEME.blue, width: s.exit ? 'auto' : 74, flexShrink: 0 } }, s.exit ? ('出口·' + s.stage) : (s.seq + '. ' + s.stage)),
-              React.createElement('span', { style: { fontSize: 10, color: THEME.text2 } }, s.count ? (s.count + ' 条') : '—'),
-              s.current ? React.createElement('span', { style: { fontSize: 10, color: THEME.gold } }, '← 当前阶段') : null),
-            (s.records || []).map(recLine))
+          const stageBlock = (s) => {
+            const dotColor = s.current ? THEME.accent : (s.count ? THEME.ok : THEME.text3)
+            return React.createElement('div', { key: (s.exit ? 'x-' : 'm-') + s.stage, style: { display: 'flex', gap: 8, padding: '3px 0' } },
+              React.createElement('div', { style: { width: 12, flexShrink: 0, display: 'flex', justifyContent: 'center', paddingTop: 6 } },
+                React.createElement('span', { style: { width: s.current ? 9 : 7, height: s.current ? 9 : 7, borderRadius: 99, background: s.count || s.current ? dotColor : 'transparent', border: '1px solid ' + dotColor, boxShadow: s.current ? '0 0 0 3px ' + THEME.accentBg : 'none' } })),
+              React.createElement('div', { style: { flex: 1, minWidth: 0 } },
+                React.createElement('div', { style: { display: 'flex', gap: 6, alignItems: 'baseline', fontSize: 11.5, fontWeight: s.current ? 650 : 500, color: s.current ? THEME.text1 : (s.count ? THEME.text1 : THEME.text3) } },
+                  React.createElement('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                    (s.exit ? ('出口 · ' + s.stage) : (s.seq + '. ' + s.stage)),
+                    React.createElement('span', { style: { marginLeft: 6, fontSize: 10, fontWeight: 400, color: THEME.text3, fontVariantNumeric: 'tabular-nums' } }, s.count ? (s.count + ' 条') : '')),
+                  s.current ? React.createElement('span', { style: { fontSize: 9.5, color: THEME.accent, border: '1px solid ' + THEME.accentBd, borderRadius: 4, padding: '0 4px', flexShrink: 0 } }, '当前') : null),
+                (s.records || []).map(recLine)))
+          }
           return React.createElement('div', { style: boxStyle },
-            React.createElement('div', { style: { fontWeight: 700, color: THEME.blue, marginBottom: 4 } },
-              '📋 ' + (d.name || c.name || '') + ' 的 SOP　' + (sop.progress || '') + ' · 结果：' + (sop.result || '—')),
+            React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 } },
+              React.createElement('span', { style: { fontSize: 10.5, letterSpacing: '.06em', textTransform: 'uppercase', color: THEME.text3, fontWeight: 600 } }, 'SOP · 13 段轨迹'),
+              React.createElement('span', { style: { fontSize: 10.5, color: THEME.text2, fontVariantNumeric: 'tabular-nums' } }, (sop.progress || '').replace(/\s+/g, '')),
+              React.createElement('span', { style: { flex: 1 } }),
+              React.createElement('span', { style: { fontSize: 10, color: THEME.text2, border: '1px solid ' + THEME.border, borderRadius: 4, padding: '0 5px' } }, '结果 ' + (sop.result || '—')),
+            ),
             React.createElement('div', { style: { fontSize: 11, color: THEME.text2, marginBottom: 6 } },
               (sop.note || '') + (sop.nextStage ? '　下一段：' + sop.nextStage : '') + '　（共 ' + (sop.total || 0) + ' 条跟进' + (sop.coverage ? '：段内 ' + sop.coverage.staged + ' · 其他跟进记录 ' + sop.coverage.unlabeled : '') + '）'),
             // 2026-11-11（1.3.0）：归段回执（成功/失败都就近显示在这张 SOP 卡里，后端 error 原样上屏）
@@ -1833,6 +1844,52 @@ function apply(ctx) {
             aiBlock(d.ai, () => loadSopAi(c.id), '🧠 AI 话术'))
         }
 
+        // 2026-11-30 重构（屏 B）：可即时检索的高密度客户表（Linear/Attio 式），表头吸顶。
+        //   不新增 useState（探针里有 hook 序号断言），结果复用 listPage；点行 → 右侧详情栏。
+        function loadAllRows() {
+          const names = ['first', 'pending', 'focus', 'standard', 'custom', 'cold']
+          setLoading(true)
+          Promise.all(names.map(function (n) { return fetchData('sales.' + n, {}) })).then(function (rs) {
+            const seen = {}
+            const rows = []
+            ;(rs || []).forEach(function (r) {
+              const ls = (r && r.ok && r.data && r.data.list) || []
+              ls.forEach(function (x) { if (x && x.id && !seen[x.id]) { seen[x.id] = 1; rows.push(x) } })
+            })
+            rows.sort(function (a, b) { return String(a.next || '9999-99').localeCompare(String(b.next || '9999-99')) })
+            setLoading(false)
+            setListPage({ list: rows.slice(0, 400), count: rows.length, listed: Math.min(rows.length, 400), mode: 'all' })
+          }).catch(function (e) { setLoading(false); setErr('加载客户表失败：' + (e && e.message ? e.message : e)) })
+        }
+        function openCust(c) { if (c && c.id) setSopId(c.id) }
+        const TBL_COLS = 'minmax(150px,1.7fr) 110px 110px 132px 46px 86px 86px 84px'
+        function tblHead() {
+          const cell = (t, extra) => React.createElement('span', { key: t, style: Object.assign({ fontSize: 10.5, fontWeight: 600, letterSpacing: '.04em', color: THEME.text3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, extra || {}) }, t)
+          return React.createElement('div', { key: 'th', style: { display: 'grid', gridTemplateColumns: TBL_COLS, gap: 10, alignItems: 'center', padding: '0 8px 6px', borderBottom: '1px solid ' + THEME.border, position: 'sticky', top: 0, zIndex: 3, background: THEME.bg } },
+            cell('公司'), cell('联系人'), cell('手机'), cell('阶段'), cell('等级'), cell('最近跟进'), cell('下次'), cell('状态'))
+        }
+        function tblRow(c) {
+          const ph = c.phone ? String(c.phone).replace(/\D/g, '') : ''
+          const phoneTxt = ph.length === 11 ? (ph.slice(0, 3) + ' ' + ph.slice(3, 7) + ' ' + ph.slice(7)) : (c.phone || '—')
+          const nextTxt = c.next || '—'
+          const od = /逾期/.test(String(nextTxt))
+          const stTxt = c.status || c.stage || ''
+          return React.createElement('div', { key: c.id, onClick: function () { openCust(c) }, title: '点这一行 → 右侧看档案与 13 段轨迹', className: 'sl-trow', style: { display: 'grid', gridTemplateColumns: TBL_COLS, gap: 10, alignItems: 'center', padding: '7px 8px', borderRadius: 7, cursor: 'pointer', fontSize: 12, borderBottom: '1px solid ' + THEME.border } },
+            React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+              React.createElement('span', { style: { width: 6, height: 6, borderRadius: 99, flexShrink: 0, background: od ? THEME.danger : (/今天/.test(nextTxt) ? THEME.warn : 'transparent') } }),
+              React.createElement('span', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, c.name || '(无名称)')),
+            React.createElement('span', { style: { color: THEME.text2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, [c.contact, c.city && c.city !== '未知' ? c.city : ''].filter(Boolean).join(' · ') || '—'),
+            React.createElement('span', { style: { color: THEME.phone, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 11, letterSpacing: '.02em', fontVariantNumeric: 'tabular-nums' } }, phoneTxt),
+            React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 } }, stageTag(c) || React.createElement('span', { style: { color: THEME.text3, fontSize: 11 } }, '—')),
+            React.createElement('div', { style: { display: 'flex' } }, levelChip(c.level)),
+            React.createElement('span', { style: { color: THEME.text2, fontSize: 11, fontVariantNumeric: 'tabular-nums', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, c.lastDate || (c.reason ? String(c.reason).slice(0, 14) : '—')),
+            React.createElement('span', { style: { color: od ? THEME.danger : THEME.text1, fontSize: 11, fontVariantNumeric: 'tabular-nums', textAlign: 'right' } }, nextTxt),
+            React.createElement('span', { style: { color: THEME.text2, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, stTxt || '—'))
+        }
+        function custTable(rows, emptyText) {
+          if (!rows || !rows.length) return React.createElement('div', { style: { color: THEME.text3, fontSize: 12, padding: '10px 2px' } }, emptyText || '没有匹配的客户')
+          return React.createElement('div', { style: { marginBottom: 14 } }, tblHead(), rows.map(tblRow))
+        }
         // 2026-11-30 重构：右侧常驻详情栏（参考 Attio 客户对象页）。
         //   点行里的「档案 · SOP」把 sopId 设上，详情在右栏显示，列表行不动、不内联展开。
         function custLists() {
@@ -2308,6 +2365,9 @@ function apply(ctx) {
           '.sl-tab{border:none;background:transparent;color:var(--text-2,#8b95a3);font-size:12.5px;padding:6px 9px;border-radius:7px;cursor:pointer;transition:background .12s,color .12s}',
           '.sl-tab:hover{background:var(--sl-hover,rgba(255,255,255,.05));color:var(--text-1,#e7eaf0)}',
           '.sl-tab.on{background:var(--accent-tint,rgba(94,106,210,.18));color:var(--accent,#5e6ad2);font-weight:600}',
+          '.sl-trow{transition:background .12s ease}',
+          '.sl-trow:hover{background:var(--sl-hover,rgba(255,255,255,.04))}',
+          '.sl-input:focus{border-color:var(--accent-bd)!important}',
         ].join('\n')
         const boardStyle = float
           // 浮动窗：位置也钳在标题栏以下，否则拖到最上面标题栏又会「点不着」
@@ -2533,18 +2593,24 @@ function apply(ctx) {
             tab === 'contract' ? contractPage() : null,
             // 2026-10-13 用户定：客户查询 + 销售指导合并成一页「查询指导」（上半查客户、下半查话术）
             tab === 'query' ? React.createElement('div', {},
-              React.createElement('div', { style: { fontSize: 13, fontWeight: 600, marginBottom: 8 } }, '🔍 客户查询'),
-              React.createElement('div', { style: { display: 'flex', gap: 8, marginBottom: 12 } },
-                React.createElement('input', { placeholder: '公司名/姓名/手机号/客户ID', value: searchKw, onChange: (e) => { setSearchKw(e.target.value); if (!e.target.value.trim()) setSearchRes(null) }, onKeyDown: (e) => { if (e.key === 'Enter') doSearch(searchKw) }, style: { flex: 1, background: 'rgba(128,128,128,.1)', border: '1px solid var(--border-weak,rgba(128,128,128,.3))', borderRadius: 6, padding: '8px 10px', color: 'var(--text-1,#eee)' } }),
+              React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' } },
+                React.createElement('span', { style: { fontSize: 10.5, letterSpacing: '.06em', textTransform: 'uppercase', color: THEME.text3, fontWeight: 600 } }, '客户'),
+                React.createElement('span', { style: { fontSize: 11, color: THEME.text2, fontVariantNumeric: 'tabular-nums' } },
+                  searchRes ? ('命中 ' + (searchRes.count || 0) + ' 位') : (listPage && listPage.mode === 'all' ? (listPage.count + ' 位 · 列前 ' + listPage.listed) : '输入关键词，或点右侧「加载全部客户」')),
+                React.createElement('span', { style: { flex: 1 } }),
+                React.createElement('button', { onClick: loadAllRows, title: '把六分类里的客户（含今日队列）合并成一张表，最多列 400 行', style: btn(listPage && listPage.mode === 'all') }, '加载全部客户'),
+              ),
+              React.createElement('div', { style: { display: 'flex', gap: 8, marginBottom: 10 } },
+                React.createElement('input', { className: 'sl-input', placeholder: '公司名 / 姓名 / 手机号 / 关键词', value: searchKw, onChange: (e) => { setSearchKw(e.target.value); if (!e.target.value.trim()) setSearchRes(null) }, onKeyDown: (e) => { if (e.key === 'Enter') doSearch(searchKw) }, style: { flex: 1, background: THEME.chipBg, border: '1px solid ' + THEME.border, borderRadius: 7, padding: '7px 10px', color: THEME.text1, fontSize: 12.5, outline: 'none' } }),
                 React.createElement('button', { onClick: () => doSearch(searchKw), style: btn(true) }, '搜索'),
               ),
-              searchRes ? React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 16 } },
-                searchRes.hits && searchRes.hits.length ? searchRes.hits.map((h) => row(h, false, tipId, tipData, loadClientTip, setTipId)) : React.createElement('div', { style: { color: 'var(--text-2,#888)', fontSize: 13 } }, '未找到客户'))
-              : null,
+              searchRes ? custTable(searchRes.hits, '未找到客户（换个关键词，或加载全部客户再点行看档案）')
+                : (listPage && listPage.mode === 'all' ? custTable(listPage.list, '没有客户')
+                  : React.createElement('div', { style: { color: THEME.text3, fontSize: 12, marginBottom: 14 } }, '表头：公司 / 联系人 / 手机 / 阶段 / 等级 / 最近跟进 / 下次 / 状态（点行 → 右侧详情）')),
               React.createElement('div', { style: { borderTop: '1px solid var(--border-weak,rgba(128,128,128,.25))', margin: '16px 0 12px' } }),
               React.createElement('div', { style: { fontSize: 13, fontWeight: 600, marginBottom: 8 } }, '📖 销售指导'),
               React.createElement('div', { style: { display: 'flex', gap: 8, marginBottom: 12 } },
-                React.createElement('input', { placeholder: '输入场景/问题：嫌贵、首访破冰、客户不回微信、逼单、议价、复盘…', value: guideKw, onChange: (e) => { setGuideKw(e.target.value); if (!e.target.value.trim()) setGuideRes(null) }, onKeyDown: (e) => { if (e.key === 'Enter') loadTips(guideKw) }, style: { flex: 1, background: 'rgba(128,128,128,.1)', border: '1px solid var(--border-weak,rgba(128,128,128,.3))', borderRadius: 6, padding: '8px 10px', color: 'var(--text-1,#eee)' } }),
+                React.createElement('input', { placeholder: '输入场景/问题：嫌贵、首访破冰、客户不回微信、逼单、议价、复盘…', value: guideKw, onChange: (e) => { setGuideKw(e.target.value); if (!e.target.value.trim()) setGuideRes(null) }, onKeyDown: (e) => { if (e.key === 'Enter') loadTips(guideKw) }, className: 'sl-input', style: { flex: 1, background: THEME.chipBg, border: '1px solid ' + THEME.border, borderRadius: 7, padding: '7px 10px', color: THEME.text1, fontSize: 12.5, outline: 'none' } }),
                 React.createElement('button', { onClick: () => loadTips(guideKw), style: btn(true) }, '查指导'),
               ),
               loading ? loadingP() : null,
