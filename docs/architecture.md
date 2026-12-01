@@ -111,8 +111,9 @@ node lib/sales-lib.js <cmd> [json] --dir <数据目录>
 | `configset` | 打补丁改配置 | 否 |
 | `setup` | 建目录 + 空表 + 示例语料 | 否（只建空表） |
 | `configtest` | 真发一次极短模型请求 | 否 |
-| `plan` / `tasks` / `view` / `sop` / `next` / `brief` / `digest` / `summary` / `flywheel` / `enterprise` / `campaign` / `live` / `clienttip` | 派生视图 | 否 |
+| `plan` / `tasks` / `view` / `sop` / `next` / `brief` / `digest` / `summary` / `flywheel` / `enterprise` / `campaign` / `live` / `clienttip` | 派生视图（`next`/`live` 另带 `scriptPack`/`ragHits`/`growth`） | 否 |
 | `profile` | 客户档案读写（`action=get\|set\|list\|draft`） | 否（写的是 `客户档案.json`） |
+| `growth` | 只读查 GR 侧弹药与 LEAD 来源（`articles` / `leadOrigin` / `base`） | 否 |
 | `stagefix` | 给一条「其他跟进记录」归段 | **是**（只改这条流水的「阶段」，不新建、不动主表当前阶段） |
 | `contract` | 合同台账读 | 否 |
 | `ai` | 看板按钮按需调模型（`action=live\|clienttip\|next\|brief\|digest\|contract`；`purpose=profile` 提炼档案） | 否 |

@@ -7,6 +7,14 @@
 //   ③ 纯函数式检索：同一 query 同一语料 → 同一结果（排序稳定，便于探针断言）；
 //   ④ 进程内缓存按文件 mtime 失效（插件常驻宿主进程，不用每次重扫大 JSON）。
 //
+// 2026-12-01 升级（对照 Antigravity 版 server/rag.mjs 同步）：
+//   ① 实战手册优先：营销资料库 下的垂直 .md 手册（各板块实战话术）优先于结构化 JSON 灌水，
+//      并且排除 166篇.md（第三方合集的重复占位）与 README.md（说明文件，不是话术）；
+//      md 块 weight × 1.55，带「原话」的块再 × 1.15，让"能直接发出去的真人原话"排到前面；
+//   ② 原话抽取：从 md 里抓「话术｜“…”」「通用句型｜“…”」「> “…”」这类原话，随块一起返回，
+//      话术引擎拿它做备选切口（只在本机内存里算，不新增出网）；
+//   ③ 结果带 标签 / 参考原话 / 原话列表 / isManual，面板与话术引擎都能直接用。
+//
 // 语料目录（2026-11 开源版）：统一走 dsh/config.js 的解析结果 → <数据目录>/营销资料库。
 //   目录不存在 / 被关掉（features.rag=false）都**不抛错**：语料为空，ragStatus() 里明写原因。
 import fs from 'node:fs'
@@ -26,12 +34,37 @@ export const RAG_LIMITS = {
 const STRUCT_FILE = '销售技巧-结构化.json'
 // Markdown 语料不再写死文件名：扫描目录下全部 .md（按名字排序，最多 20 个）。
 //   用户把自己的营销笔记丢进 营销资料库/ 就能被检索到，不用改源码。
+//   2026-12-01：排除 README（说明文件）与 166篇.md（第三方合集占位，重复且版权不明）。
 const MD_MAX_FILES = 20
 function mdFiles(dir) {
-  try { return fs.readdirSync(dir).filter((f) => /\.md$/i.test(f)).sort().slice(0, MD_MAX_FILES) }
-  catch (e) { return [] }
+  try {
+    return fs.readdirSync(dir)
+      .filter((f) => /\.md$/i.test(f) && !/^readme\.md$/i.test(f) && !/166/.test(f))
+      .sort()
+      .slice(0, MD_MAX_FILES)
+  } catch (e) { return [] }
 }
 const CACHE = new Map() // dir -> corpus
+
+// ---------------------------------------------------------------- 原话抽取（话术引擎的备选切口）
+// 「话术｜“…”」「原话：“…”」「通用句型: “…”」「好友申请语：“…”」以及引用行 `> “…”` / - “…”：
+//   只抓 12-240 字的整句（太短不是话术，太长塞不进微信），去重后原样返回（清洗在话术引擎里做）。
+export function extractQuotedScript(rawText) {
+  const s = String(rawText || '')
+  const quotes = []
+  const re1 = /(?:话术|原话|开场|通用句型|好友申请语|第一条消息|黄金话术)[｜|：:]\s*[“「]([^”」\n]{12,240})[”」]/g
+  let m
+  while ((m = re1.exec(s)) !== null) {
+    const q = m[1].replace(/\s+/g, ' ').trim()
+    if (q && !quotes.includes(q)) quotes.push(q)
+  }
+  const re2 = /^[>\s\-•]*[“「]([^”」\n]{18,240})[”」]/gm
+  while ((m = re2.exec(s)) !== null) {
+    const q = m[1].replace(/\s+/g, ' ').trim()
+    if (q && !quotes.includes(q)) quotes.push(q)
+  }
+  return quotes
+}
 
 // ---------------------------------------------------------------- 分词（中文二元 + 英文单词）
 function bigrams(s) {
@@ -75,15 +108,26 @@ function mdChunks(dir, file) {
   let body = parts[0] || ''
   for (let i = 1; i < parts.length; i += 3) {
     const title = String(parts[i + 1] || '').trim()
-    const text = plain(parts[i + 2] || '')
-    const pre = plain(body)
-    if (pre) chunks.push({ 来源: `《${name}》`, 标题: name, 文本: pre })
+    const rawSeg = parts[i + 2] || ''
+    const text = plain(rawSeg)
+    const preRaw = body
+    const pre = plain(preRaw)
+    if (pre) {
+      const qs = extractQuotedScript(preRaw)
+      chunks.push({ 来源: `《${name}》`, 标题: name, 文本: pre, 原话: qs, isManual: true })
+    }
     head = title || head
-    if (text) chunks.push({ 来源: `《${name}·${head}》`, 标题: `${name}·${head}`, 文本: text })
+    if (text) {
+      const qs = extractQuotedScript(rawSeg)
+      chunks.push({ 来源: `《${name}·${head}》`, 标题: `${name}·${head}`, 文本: text, 原话: qs, isManual: true })
+    }
     body = ''
   }
   const tail = plain(body)
-  if (tail) chunks.push({ 来源: `《${name}》`, 标题: name, 文本: tail })
+  if (tail) {
+    const qs = extractQuotedScript(body)
+    chunks.push({ 来源: `《${name}》`, 标题: name, 文本: tail, 原话: qs, isManual: true })
+  }
   return chunks
 }
 
@@ -125,21 +169,30 @@ export function loadCorpus(dir = ragDir()) {
 
   let chunks = []
   const sources = []
+  const manualChunks = []
+  let jsonChunks = []
   if (ragOn) {
-    try {
-      chunks = structChunks(dir)
-      if (chunks.length) sources.push(`${STRUCT_FILE}（${chunks.length} 篇）`)
-    } catch (e) { /* 坏文件不该拖垮插件：下面按空语料处理 */ }
+    // 手册优先：先把 .md 实战手册全装进来，再拼结构化 JSON（同分时手册排前面）
     for (const f of mds) {
       const cs = mdChunks(dir, f)
-      if (cs.length) { chunks.push(...cs); sources.push(`${f}（${cs.length} 段）`) }
+      if (cs.length) { manualChunks.push(...cs); sources.push(`${f}（${cs.length} 段）`) }
     }
+    try {
+      jsonChunks = structChunks(dir)
+      if (jsonChunks.length) sources.push(`${STRUCT_FILE}（${jsonChunks.length} 篇）`)
+    } catch (e) { /* 坏文件不该拖垮插件：下面按空语料处理 */ }
   }
+  chunks = manualChunks.concat(jsonChunks)
+
   chunks = chunks.slice(0, RAG_LIMITS.chunks).map((c, i) => {
     const 文本 = String(c.文本 || '')
     const titleBg = bigrams(`${c.标题 || ''} ${c.标签 || ''}`)
     const bg = bigrams(`${c.标题 || ''} ${c.摘要 || ''} ${文本}`)
     const heat = Number(c.热度 || 0)
+    // 点赞量只做轻微加权（3 万赞 ≈ 1.06 倍），别让"热门"盖过"对题"；
+    // 手册/带原话的块额外加权：它们是能直接发出去的真人口径，比二手摘要更有用。
+    const manualBoost = c.isManual ? 1.55 : 1.0
+    const quoteBoost = (Array.isArray(c.原话) && c.原话.length) ? 1.15 : 1.0
     return {
       id: i,
       来源: c.来源,
@@ -147,10 +200,11 @@ export function loadCorpus(dir = ragDir()) {
       标签: c.标签 || '',
       摘要: String(c.摘要 || '').slice(0, RAG_LIMITS.snippetChars),
       文本,
+      原话: Array.isArray(c.原话) ? c.原话 : extractQuotedScript(文本),
+      isManual: !!c.isManual,
       bg,
       titleBg,
-      // 点赞量只做轻微加权（3 万赞 ≈ 1.06 倍），别让"热门"盖过"对题"
-      weight: 1 + Math.min(Math.log10(1 + heat) / 40, 0.15)
+      weight: (1 + Math.min(Math.log10(1 + heat) / 40, 0.15)) * manualBoost * quoteBoost
     }
   })
 
@@ -161,12 +215,28 @@ export function loadCorpus(dir = ragDir()) {
   const idf = new Map()
   for (const [bg, n] of df) idf.set(bg, Math.log(1 + N / (1 + n)) + 0.5)
 
-  const corpus = { ok: chunks.length > 0, dir, key, chunks, df, idf, sources, ragEnabled: ragOn, builtAt: new Date().toISOString() }
+  const corpus = {
+    ok: chunks.length > 0,
+    dir,
+    key,
+    chunks,
+    df,
+    idf,
+    sources,
+    ragEnabled: ragOn,
+    manualCount: manualChunks.length,
+    quoteCount: chunks.filter((c) => c.原话.length).length,
+    builtAt: new Date().toISOString(),
+  }
   CACHE.set(dir, { key, corpus })
   return corpus
 }
 
-export function ragStatus(dir = ragDir()) {
+// ragStatus(dirOrOpts)：兼容旧调用 (dir) 与新调用 { dir } —— 面板/诊断都把两种都当合法
+export function ragStatus(dirOrOpts = ragDir()) {
+  const dir = (dirOrOpts && typeof dirOrOpts === 'object')
+    ? String(dirOrOpts.dir || ragDir())
+    : String(dirOrOpts || ragDir())
   const pol = aiPolicy()
   const c = loadCorpus(dir)
   const cached = CACHE.has(dir)
@@ -176,6 +246,8 @@ export function ragStatus(dir = ragDir()) {
     // 目录哪来的：'env'（SALE_DIR）/ 'config'（设置里写的）/ 'default'（默认目录）
     dirSource: dataDirSource(),
     enabled: !!pol.rag,
+    manual: c.manualCount || 0,
+    quotes: c.quoteCount || 0,
     warn: pol.rag ? '' : 'RAG 已在设置里关闭（features.rag=false）',
     chunks: c.chunks.length,
     sources: c.sources,
@@ -231,7 +303,11 @@ export function searchRag(query, opts = {}) {
     .map((s) => ({
       来源: s.c.来源,
       标题: s.c.标题,
+      标签: s.c.标签,
       片段: window(s.c.摘要 || s.c.文本, q, RAG_LIMITS.snippetChars),
+      参考原话: (s.c.原话 && s.c.原话[0]) || '',
+      原话列表: s.c.原话 || [],
+      isManual: !!s.c.isManual,
       得分: Math.round(s.score * 1000) / 1000
     }))
 }
@@ -240,5 +316,15 @@ export function searchRag(query, opts = {}) {
 export function formatSnippets(hits) {
   const list = Array.isArray(hits) ? hits : []
   if (!list.length) return ''
-  return list.map((h, i) => `【资料${i + 1}】${h.片段}\n（来源：${h.来源}）`).join('\n')
+  return list.map((h, i) => {
+    const head = `【资料${i + 1}】`
+    const manual = h.isManual ? '（实战手册）' : ''
+    // 有原话的资料：把原话作为「参考原话」单独一行，模型更容易照抄成能直接发出去的句子
+    const quote = (h.参考原话 && String(h.参考原话).trim())
+      ? `\n参考原话：「${String(h.参考原话).trim()}」`
+      : ''
+    return `${head}${h.片段}${quote}\n（来源：${h.来源}）${manual}`
+  }).join('\n')
 }
+
+while (false) { void uniq }

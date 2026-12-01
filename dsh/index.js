@@ -35,7 +35,12 @@ import { aiStream, aiStatus, aiRouteStatus, resolveAiRoute, warmLocalRoute, buil
 // 开源版（2026-11）：数据目录 / 模型通道全部可配置，解析与落盘都在 ./config.js（不依赖任何环境变量也能跑）。
 import { resolveDataDir, isConfigured, salesLibPath, dataDirExists, saveConfig, readConfig, aiPolicy, configStatus, PLUGIN_ROOT, DEFAULT_DATA_DIR } from './config.js'
 // 批次 3（2026-10-12）：本地词法 RAG —— 只做"本机检索"，不联网、不写盘；/sales/egress 回显语料就绪状态
-import { ragStatus } from './rag.js'
+//   2026-12-01：searchRag 也进面（话术引擎取「参考原话」当备选切口，纯本机词法）
+import { ragStatus, searchRag } from './rag.js'
+// 2026-12-01（对照 Antigravity 版移植）：人类话术引擎（规则版/去 AI 味/称呼/安全引用）
+//   与 GR 只读桥（已发布干货弹药 + LEAD 线索反查）——两者都**零出网、零落盘**。
+import { buildHumanBattleScript } from './human-script.js'
+import { getPublishedGrowthArticlesForSales, findLeadOriginByText, growthBaseDir } from './growth-bridge.js'
 // 2026-10-15 合同台账：合同初审提示词复用**同一套脱敏**（createMasker + autoMask），
 //   只发这次审核真正要用的字段（最小必要），回来 unmask 回填真名 —— 与 AI 面口径一致。
 import { createMasker, autoMask } from './redact.js'
@@ -575,6 +580,68 @@ const AI_MAXTOKENS = { live: 300, clienttip: 600, next: 900, brief: 1200, digest
 // 2026-10-15 合同初审（contract）：AI 只是在**规则版之上**补一段说明；AI 不可用/超时/编数字 →
 //   一律回落规则版（contract-review.js 的风险清单），绝不让看板空白。
 const AI_ACTIONS = { live: 1, clienttip: 1, next: 1, brief: 1, digest: 1, contract: 1 }
+
+// ---------------------------------------------------------------------------
+// 2026-12-01（对照 Antigravity 版移植）：**规则版话术包** —— 微信切口 / 电话开口 / 加微信验证短语，
+//   外加「资料库实战依据」「GR 已发布干货弹药」「LEAD 线索来源」。
+// 纪律（和 RAG/AI 面同一条红线）：只读、零出网、不写库；客户身份只在本机拼文案；
+//   资料库只取本机「营销资料库」（开源版是原创示例语料），GR 只读内容主库/线索台账。
+async function scriptPackOf(run, opts = {}) {
+  const phone = normPhoneLoose(opts.phone)
+  const text = String(opts.text || '')
+  let view = null
+  let prof = null
+  if (phone) {
+    try { const v = await run('view', { phone }); if (v && v.ok && v.data) view = v.data } catch (e) { /* 只读失败不影响出话术 */ }
+    try {
+      const pr = await run('profile', { action: 'get', phone })
+      const d = pr && pr.ok ? (pr.data || null) : null
+      prof = (d && (d.profile || null)) || null
+    } catch (e) { /* 没有档案也能出话术 */ }
+  }
+  const p = (view && view.profile) || {}
+  const flows = (view && Array.isArray(view.flow)) ? view.flow : []
+  const lastLog = flows.length ? flows[flows.length - 1] : null
+  const stage = String(opts.stage || p.stage || '')
+  const pkg = {
+    contact: p.contact || p.name || '', name: p.company || '', wechat: p.wechat || '',
+    status: p.status || '', touch: p.touch || '', level: p.level || '',
+    paid: Number(p.paid) || 0,
+    bucket: /定制|企业级/.test(String(p.type || '')) ? 'custom' : '',
+    stage, note: p.note || '',
+  }
+  let articles = []
+  try {
+    articles = getPublishedGrowthArticlesForSales({
+      query: [pkg.name, stage].filter(Boolean).join(' '),
+      industry: String((prof && prof.industry) || ''), limit: 3,
+    })
+  } catch (e) { articles = [] }
+  let leadOrigin = null
+  try { leadOrigin = findLeadOriginByText({ source: p.source, note: p.note, logs: flows }) } catch (e) { leadOrigin = null }
+  // 资料库备选切口：优先用客户刚说的话（通话现场），否则用阶段+公司名
+  const ragQuery = text || [stage, pkg.name].filter(Boolean).join(' ')
+  let ragHits = []
+  try { if (ragQuery) ragHits = searchRag(ragQuery, { limit: 3 }) } catch (e) { ragHits = [] }
+  let script = null
+  try {
+    script = buildHumanBattleScript({
+      profile: pkg,
+      sop: { current: stage, seq: Number(opts.stageSeq) || 0 },
+      prof: prof || {}, lastLog, recentLogs: flows,
+      ragHits, growthArticles: articles, leadOrigin,
+      styleIndex: Number(opts.styleIndex) || 0,
+    })
+  } catch (e) { script = null }
+  return {
+    ok: true, phone, script, articles, leadOrigin,
+    ragHits: ragHits.map((h) => ({
+      标题: h['标题'] || '', 来源: h['来源'] || '', isManual: !!h['isManual'],
+      原话列表: Array.isArray(h['原话列表']) ? h['原话列表'].slice(0, 3) : [],
+      片段: String(h['片段'] || '').slice(0, 160),
+    })),
+  }
+}
 
 // 通话实时话术：规则版先出（永远在），有模型再补一段 AI 接话；AI 失败/超时原样回落，绝不抛。
 async function aiLive(ctx, liveData, text, limit) {
@@ -2050,7 +2117,22 @@ export function apply(ctx, config = {}) {
           case 'flywheel': result = await run('flywheel', args || {}); break
           case 'campaign': result = await run('campaign', args || {}); break
           case 'digest': result = await run('digest', args || {}); break
-          case 'next': result = await run('next', String((args && args.id) || '')); break
+          case 'next': {
+            const nk = String((args && (args.phone || args.id)) || '')
+            const r0 = await run('next', nk)
+            if (r0 && r0.ok && r0.data) {
+              // 2026-12-01：作战卡「怎么开口」换成规则版话术包（去 AI 味/带称呼/带资料依据），原来的 how 留作 rawHow
+              const pk = await scriptPackOf(run, { phone: r0.data.phone || nk, stage: r0.data.stage, stageSeq: r0.data.stageSeq })
+              result = { ok: true, data: Object.assign({}, r0.data, {
+                rawHow: r0.data.how || '',
+                how: (pk.script && pk.script.howFormatted) || r0.data.how || '',
+                scriptPack: pk.script,
+                ragHits: pk.ragHits,
+                growth: { articles: pk.articles, leadOrigin: pk.leadOrigin },
+              }) }
+            } else result = r0
+            break
+          }
           case 'cold': result = await run('cold', null); break
           case 'focus': result = await run('focus', null); break
           // 2026-10-21 体检（m03962）：数据层早就有 `cadence`（四类跟进节奏汇总），HTTP 面一直缺这个 case
@@ -2064,7 +2146,27 @@ export function apply(ctx, config = {}) {
           case 'tips': result = await run('tips', { q: String((args && args.q) || '') }); break
           case 'clienttip': result = await run('clienttip', { id: String((args && args.id) || '') }); break
           // 2026-10-09 通话中实时话术（只读：转写文本进、话术出；不落盘、不上网）
-          case 'live': result = await run('live', { id: String((args && args.id) || ''), text: String((args && args.text) || ''), limit: Number((args && args.limit) || 0) || 3 }); break
+          //   2026-12-01：回包追加规则版话术包（scriptPack）+ 资料依据（ragHits）+ GR 弹药/LEAD 来源（growth）
+          case 'live': {
+            const lv = { id: String((args && (args.id || args.phone)) || ''), text: String((args && args.text) || ''), limit: Number((args && args.limit) || 0) || 3 }
+            const r0 = await run('live', lv)
+            if (r0 && r0.ok && r0.data) {
+              const pk = await scriptPackOf(run, { phone: r0.data.phone || lv.id, text: lv.text, stage: r0.data.stage, stageSeq: r0.data.stageSeq })
+              result = { ok: true, data: Object.assign({}, r0.data, {
+                scriptPack: pk.script,
+                ragHits: pk.ragHits,
+                growth: { articles: pk.articles, leadOrigin: pk.leadOrigin },
+              }) }
+            } else result = r0
+            break
+          }
+          // 2026-12-01：GR 弹药与 LEAD 来源（只读；看板「顺手发哪篇」用）
+          case 'growth': {
+            const gk = String((args && (args.phone || args.id)) || '')
+            const pk = await scriptPackOf(run, { phone: gk })
+            result = { ok: true, data: { phone: pk.phone, base: growthBaseDir(), articles: pk.articles, leadOrigin: pk.leadOrigin } }
+            break
+          }
           // 2026-10-15 合同台账（第 32 个 case）：插件面 4 个动作 + 数据面 10 个动作共用一个入口
           //   （templates/generate/review/file+下载 由插件自己算，其余原样转给 run('contract', …)）。
           case 'contract': {

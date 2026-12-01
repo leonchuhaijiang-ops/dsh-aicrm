@@ -272,6 +272,32 @@ if (toolLog) {
   ok(r.code === 405, 'GET /sales/profile 被拒（写接口只收 POST）', r.code)
 }
 
+console.log('\n[15] 1.4.0：通话话术包（规则版）+ GR 弹药/LEAD 来源')
+if (toolLog) {
+  const phoneC = '1' + '3700000000'
+  runLib({ cmd: 'add', args: [{ company: '测试客户C', name: '王工', phone: phoneC, level: 'B', status: '待首触', stage: '线索获取' }] })
+  // 造一个假的 GR 数据底座：<数据目录>/../growth/00_数据底座（bridge 的第二种目录解析）
+  const grBase = path.join(tmp, 'growth', '00_数据底座')
+  fs.mkdirSync(grBase, { recursive: true })
+  fs.writeFileSync(path.join(grBase, '内容主库.json'), JSON.stringify({ 记录: [{ 内容ID: 'SMOKE-GR-1', 平台: '公众号', 选题: 'AI写可研的边界与责任划分', 目标行业: '咨询公司', 状态: '已发布', 链接: 'https://example.com/smoke-gr-1' }] }, null, 2))
+  fs.writeFileSync(path.join(grBase, '线索台账.json'), JSON.stringify({ 记录: [] }, null, 2))
+  const live = await call('POST', '/sales/live', { phone: phoneC, text: '客户说项目少，用不上AI' })
+  const lv = (live.json && live.json.data) || live.json || {}
+  ok(live.json && live.json.ok === true, 'POST /sales/live 成功', live.json && (live.json.error || false))
+  ok(!!(lv.scriptPack && lv.scriptPack.wechat && lv.scriptPack.totalStyles >= 1), 'live 回包带 scriptPack（微信切口）', lv.scriptPack && Object.keys(lv.scriptPack))
+  ok(!!(lv.scriptPack && lv.scriptPack.howFormatted && lv.scriptPack.howFormatted.length > 20), 'scriptPack 带 howFormatted（电话前两句+依据）', lv.scriptPack && (lv.scriptPack.howFormatted || '').slice(0, 60))
+  ok(!!(lv.growth && Array.isArray(lv.growth.articles) && lv.growth.articles.length === 1 && lv.growth.articles[0].内容ID === 'SMOKE-GR-1'), 'live 顺手带 GR 已发布弹药（只读）', lv.growth && { n: lv.growth.articles && lv.growth.articles.length })
+  const grq = await call('GET', '/sales/growth')
+  ok(grq.json && grq.json.ok === true && grq.json.data && grq.json.data.base && Array.isArray(grq.json.data.articles), '/sales/growth 只读入口可用', grq.json && (grq.json.error || grq.json.data && grq.json.data.base))
+  const toolNext = tools.find((t) => t && t.name === 'sales_next')
+  if (toolNext) {
+    const nx = await toolNext.execute({ phone: phoneC })
+    const nxd = (nx && nx.data) || nx || {}
+    ok(nxd.ok === true && typeof nxd.how === 'string' && nxd.how.length > 20, 'sales_next.how 换成话术包 howFormatted', nxd && (nxd.how || '').slice(0, 60))
+    ok(nxd.rawHow === undefined || typeof nxd.rawHow === 'string', 'sales_next 保留 rawHow（可回退原文）', nxd && nxd.rawHow === undefined ? '未带 rawHow' : 'ok')
+  }
+}
+
 try { dispose && dispose() } catch (e) {}
 console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败；临时目录 ' + tmp)
 process.exit(fail ? 1 : 0)

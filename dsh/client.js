@@ -2888,6 +2888,8 @@ function apply(ctx) {
       view: lvViewLoad(),
       open: false, phase: 'idle', api: '', provider: '', maxBytes: 4 * 1024 * 1024,
       err: '', notice: '', hint: '', customer: null, lines: [], cues: [], moves: [], stageOpen: null,
+      // 2026-12-01（对照 Antigravity 版移植）：规则版话术包 + GR 弹药/LEAD 来源（由 /sales/live 回包带上）
+      script: null, scriptAlt: 0, growth: null,
       listening: false, busy: false, peak: 0, gen: 0, failed: 0, started: 0, draft: '',
       // 2026-10-12（A′ 档）：🧠 生成文案 的结果（{busy,text,mode,info,ms,error}）——挂模块态 + bump 重渲染，
       //   不新增 hook（面板 hook 顺序别动）。httpOnly POST /sales/ai，服务端脱敏+回填。
@@ -3016,10 +3018,46 @@ function apply(ctx) {
       if (!r || r.ok !== true || !r.data) { liveSet({ hint: '话术服务没响应：' + ((r && r.error) || '未知') }); return }
       const d = r.data
       const cust = d.id ? Object.assign({}, LIVE.customer || {}, { id: d.id, name: d.name, phone: d.phone, level: d.level, stage: d.stage, status: d.status }) : LIVE.customer
-      liveSet({ cues: d.cues || [], moves: d.moves || [], stageOpen: d.stageOpen || null, customer: cust, hint: (d.cues && d.cues.length) ? '' : '这段没听出要接的话（闲聊/听不清都正常，接着听）' })
+      liveSet({ cues: d.cues || [], moves: d.moves || [], stageOpen: d.stageOpen || null, customer: cust, script: d.scriptPack || null, scriptAlt: 0, growth: d.growth || null, hint: (d.cues && d.cues.length) ? '' : '这段没听出要接的话（闲聊/听不清都正常，接着听）' })
     }
     function liveAppend(text, turn, changed) { LIVE.lines.push({ at: Date.now(), time: liveNow(), text: String(text).slice(0, 400), turn: turn || 0, changed: !!changed }); liveTrim(); liveSet({ lines: LIVE.lines.slice(), notice: '', failed: 0 }) }
-    function liveFail(msg) { const n = (LIVE.failed || 0) + 1; liveSet({ phase: LIVE.listening ? 'recording' : 'idle', failed: n, err: msg + (n >= 3 ? '（连续失败：检查麦克风是否被别的程序占用，或把手机外放音量调大一点）' : '') }) }
+    // 2026-12-01：规则版话术包节点（微信切口 / 电话开口 / 加微信短语 / 资料依据 / GR 弹药 / LEAD 来源）
+    //   全在前端渲染，后端只给文字；换切口只改本地选中项，不再打网络。
+    function liveScriptNode() {
+      const sp = LIVE.script
+      if (!sp || !sp.totalStyles) return null
+      const alts = Array.isArray(sp.alternatives) ? sp.alternatives : []
+      const idx = alts.length ? ((LIVE.scriptAlt || 0) % alts.length) : 0
+      const one = alts[idx] || { label: sp.styleLabel, wechat: sp.wechat, voice: sp.voice, source: sp.source }
+      const basis = Array.isArray(sp.basis) && sp.basis.length ? sp.basis[0] : null
+      const growth = LIVE.growth || {}
+      const arts = Array.isArray(growth.articles) ? growth.articles : []
+      const lo = growth.leadOrigin || null
+      const line = (label, text, key) => (text ? React.createElement('div', { key: key, style: { marginTop: 6 } },
+        React.createElement('div', { key: 'h', style: { display: 'flex', gap: 6, alignItems: 'center' } },
+          React.createElement('span', { key: 'l', style: { fontSize: 11, color: T.text2, fontWeight: 700 } }, label),
+          React.createElement('span', { key: 'sp2', style: { flex: 1 } }),
+          btn('cp' + key, '📋 复制', () => liveCopy(text), { style: { fontSize: 10.5, padding: '1px 7px' } })),
+        React.createElement('div', { key: 't', style: { fontSize: 13, fontWeight: 600, lineHeight: 1.6, marginTop: 2, whiteSpace: 'pre-wrap', userSelect: 'text' } }, text)) : null)
+      return React.createElement('div', { key: 'spk', style: { padding: '8px 10px', background: T.tint, border: '1px solid ' + T.bd, borderRadius: 8 } },
+        React.createElement('div', { key: 'sph', style: { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' } },
+          React.createElement('span', { key: 't0', style: { fontSize: 12, fontWeight: 700 } }, '话术包（规则版）'),
+          chip(one.label || sp.styleLabel || '切口', T.blue),
+          alts.length > 1 ? btn('sw', '换一个切口（' + (idx + 1) + '/' + alts.length + '）', () => liveSet({ scriptAlt: (idx + 1) % alts.length }), { style: { fontSize: 10.5, padding: '1px 7px' } }) : null),
+        line('微信一句话切口', one.wechat, 'wx'),
+        line('电话开口（前两句）', one.voice, 'vo'),
+        line('加微信验证短语（≤38 字）', sp.wechatVerify, 'vf'),
+        basis ? React.createElement('div', { key: 'bs', style: { fontSize: 10.5, color: T.text2, marginTop: 6, lineHeight: 1.5, whiteSpace: 'pre-wrap' } },
+          '依据：' + (basis.source || basis.title || '营销资料库') + (basis.quote ? '\n原话参考：' + String(basis.quote).slice(0, 90) : '')) : null,
+        React.createElement('div', { key: 'badge', style: { fontSize: 10, color: T.text2, marginTop: 4 } }, '判断：' + (sp.contextBadge || '常规跟进判断') + ' · ' + one.source),
+        lo && lo.foundInGrowth ? React.createElement('div', { key: 'lo', style: { fontSize: 10.5, color: T.ok, marginTop: 4 } },
+          '线索来自 GR：《' + (lo['选题'] || lo['内容ID'] || '已发布内容') + '》' + (lo['钩子ID'] ? ' · ' + lo['钩子ID'] : '') + (lo['平台'] ? ' · ' + lo['平台'] : '')) : null,
+        arts.length ? React.createElement('div', { key: 'arts', style: { marginTop: 6 } },
+          React.createElement('div', { key: 'ah', style: { fontSize: 11, color: T.text2, fontWeight: 700 } }, '顺手发（GR 已发布干货）'),
+          arts.map((a, i) => React.createElement('div', { key: 'a' + i, style: { display: 'flex', gap: 6, alignItems: 'center', marginTop: 3 } },
+            React.createElement('span', { key: 'at', style: { flex: 1, fontSize: 11.5, lineHeight: 1.45 } }, '《' + (a['选题'] || a['内容ID'] || '') + '》' + (a['平台'] ? ' · ' + a['平台'] : '')),
+            a['链接'] ? btn('lnk' + i, '📋 复制链接', () => liveCopy(a['链接']), { style: { fontSize: 10.5, padding: '1px 7px' } }) : null))) : null)
+    }    function liveFail(msg) { const n = (LIVE.failed || 0) + 1; liveSet({ phase: LIVE.listening ? 'recording' : 'idle', failed: n, err: msg + (n >= 3 ? '（连续失败：检查麦克风是否被别的程序占用，或把手机外放音量调大一点）' : '') }) }
     // 🧪 诊断回传（2026-10-09.4）：浏览器半的现场只能靠它带出来（宿主写到 logs/live-check.log）
     //   用户不当测试员 —— 「开始通话」每次成败都会自己留一条；🧪 按钮还能真跑一遍整链
     function liveCheck(fields) { try { fetchData('sales.livecheck', Object.assign({ where: 'panel' }, fields || {})) } catch (e) {} }
@@ -3570,6 +3608,7 @@ function apply(ctx) {
           React.createElement('div', { style: { fontSize: 11, color: T.text2, marginBottom: 2 } }, '本段该拿到的结果：' + (LIVE.stageOpen.stage || '—')),
           React.createElement('div', { style: { fontSize: 13, fontWeight: 700, lineHeight: 1.5 } }, LIVE.stageOpen.say || ''),
           LIVE.stageOpen.next ? React.createElement('div', { style: { fontSize: 11, color: T.text2, marginTop: 3 } }, '推进：' + LIVE.stageOpen.next) : null) : null,
+        liveScriptNode(),
         LIVE.cues.length ? React.createElement('div', { key: 'cues', style: { display: 'flex', flexDirection: 'column', gap: 6 } },
           LIVE.cues.map((q, i) => React.createElement('div', { key: 'q' + i, style: { padding: '7px 9px', background: T.bg, borderRadius: 7, border: '1px solid ' + T.border } },
             React.createElement('div', { key: 'qh', style: { display: 'flex', gap: 6, alignItems: 'center' } },
