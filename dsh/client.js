@@ -251,12 +251,17 @@ function apply(ctx) {
         // 渲染异常**不要往外抛**（2026-10-08 事故）：抛出去会被宿主 reportEntryError(..., {abdicate:true})
         //   弃用整条贡献、React 卸载整棵子树 → 面板「一点反应都没有」。这里自己渲染一块 fixed 的错误牌，
         //   至少让用户看到错误原文；正常路径下这段 try/catch 一次也不会进。
+        // 2026-12-01：这里**不再直接调用 BoardInner()**。
+        //   直接调用会把 BoardInner 的 48 个 hook 记在「槽位回调」这个匿名组件头上；
+        //   一旦槽位回调在什么情况下换了渲染位置/条件（React 19 桌面端更容易），hook 数量对不上就直接
+        //   抛 React #310「Rendered more hooks than during the previous render」→ 整块看板打不开。
+        //   改成 createElement：BoardInner 成为独立组件，hook 归属固定，重渲染/重新挂载都不会串。
         try {
-          return BoardInner()
+          return React.createElement(BoardInner)
         } catch (e) {
           try { console.error('[sales-board render] ' + ((e && e.message) || e), e) } catch (_) {}
           return React.createElement('div', { style: { position: 'fixed', left: 12, top: 64, zIndex: 2147483599, maxWidth: 760, background: '#1b1d22', border: '1px solid #c92a2a', borderRadius: 8, padding: 16, color: '#ff8787', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-all' } },
-            '[销售看板渲染失败] ' + String((e && e.message) || e))
+            '[销售看板渲染失败] ' + String((e && e.message) || e) + '\n' + String((e && e.stack) || '').slice(0, 1200))
         }
         function BoardInner() {
         const [open, setOpen] = useState(false)
@@ -783,6 +788,17 @@ function apply(ctx) {
           }).catch((e) => setContractMsg('生成异常：' + String((e && e.message) || e)))
         }
 
+        // 2026-12-01 修 React #310：这个 useEffect 原来写在 `if (!open) return null` **下面** ——
+        //   关着看板时它不执行（74 个 hook），一打开就多出第 75 个 → 宿主直接报
+        //   「Rendered more hooks than during the previous render」，整块看板打不开。
+        //   规则：所有 hook 必须在任何 return 之前，故把这段挪到闸门上方。
+        // 2026-11-30（用户 m03012「一直加载中的是啥」）：右栏被点开时（含在 AI 里点客户）只设了 sopId 没拉数据，
+        //   面板就永久停在「加载中…」。这里统一补一次：sopId 有值但 sopData 为空或不是这个客户 → 拉一次。
+        useEffect(function () {
+          if (!sopId) return
+          if (sopData && sopData.id === sopId && sopData.ok) return
+          try { loadSop(sopId) } catch (e) {}
+        }, [sopId])
         if (!open) return null
 
         // ============ 2026-11-10 开源化：首次设置向导 + ⚙ 设置面板 ============
@@ -1892,13 +1908,6 @@ function apply(ctx) {
         }
         // 2026-11-30 重构：右侧常驻详情栏（参考 Attio 客户对象页）。
         //   点行里的「档案 · SOP」把 sopId 设上，详情在右栏显示，列表行不动、不内联展开。
-        // 2026-11-30（用户 m03012「一直加载中的是啥」）：右栏被点开时（含在 AI 里点客户）只设了 sopId 没拉数据，
-        //   面板就永久停在「加载中…」。这里统一补一次：sopId 有值但 sopData 为空或不是这个客户 → 拉一次。
-        useEffect(function () {
-          if (!sopId) return
-          if (sopData && sopData.id === sopId && sopData.ok) return
-          try { loadSop(sopId) } catch (e) {}
-        }, [sopId])
         // 2026-11-30（用户 m03012「建议这里放必跟或者明确了今日要跟进的高价值客户」）：
         //   右栏没选中客户时不再放空白/「请选一个」，直接给今日必跟清单——S/A 优先，逾期/今天到期的排前面。
         function mustFollowList() {
@@ -3033,31 +3042,35 @@ function apply(ctx) {
       const growth = LIVE.growth || {}
       const arts = Array.isArray(growth.articles) ? growth.articles : []
       const lo = growth.leadOrigin || null
+      // 小按钮/小标签：局部造，别去借用工具条那个 style 助手（2026-12-01 踩过：把样式对象当子节点 → 整块崩）
+      const smBtn = (key, label, fn, title) => React.createElement('button', { key: key, onClick: fn, title: title || label, style: { background: T.rowBg, border: '1px solid ' + T.border, borderRadius: 6, padding: '1px 7px', fontSize: 10.5, lineHeight: '16px', color: T.text1, cursor: 'pointer', flexShrink: 0 } }, label)
+      const pill = (text, key) => React.createElement('span', { key: key, style: { fontSize: 10, padding: '1px 7px', borderRadius: 999, background: T.tint, border: '1px solid ' + T.bd, color: T.blue, fontWeight: 600 } }, text)
       const line = (label, text, key) => (text ? React.createElement('div', { key: key, style: { marginTop: 6 } },
         React.createElement('div', { key: 'h', style: { display: 'flex', gap: 6, alignItems: 'center' } },
           React.createElement('span', { key: 'l', style: { fontSize: 11, color: T.text2, fontWeight: 700 } }, label),
           React.createElement('span', { key: 'sp2', style: { flex: 1 } }),
-          btn('cp' + key, '📋 复制', () => liveCopy(text), { style: { fontSize: 10.5, padding: '1px 7px' } })),
-        React.createElement('div', { key: 't', style: { fontSize: 13, fontWeight: 600, lineHeight: 1.6, marginTop: 2, whiteSpace: 'pre-wrap', userSelect: 'text' } }, text)) : null)
+          smBtn('cp' + key, '📋 复制', () => liveCopy(text))),
+        React.createElement('div', { key: 't', style: { fontSize: 13, fontWeight: 600, lineHeight: 1.6, marginTop: 2, whiteSpace: 'pre-wrap', userSelect: 'text', color: T.text1 } }, text)) : null)
       return React.createElement('div', { key: 'spk', style: { padding: '8px 10px', background: T.tint, border: '1px solid ' + T.bd, borderRadius: 8 } },
         React.createElement('div', { key: 'sph', style: { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' } },
-          React.createElement('span', { key: 't0', style: { fontSize: 12, fontWeight: 700 } }, '话术包（规则版）'),
-          chip(one.label || sp.styleLabel || '切口', T.blue),
-          alts.length > 1 ? btn('sw', '换一个切口（' + (idx + 1) + '/' + alts.length + '）', () => liveSet({ scriptAlt: (idx + 1) % alts.length }), { style: { fontSize: 10.5, padding: '1px 7px' } }) : null),
+          React.createElement('span', { key: 't0', style: { fontSize: 12, fontWeight: 700, color: T.text1 } }, '话术包（规则版）'),
+          pill(String(one.label || sp.styleLabel || '切口'), 'lb'),
+          alts.length > 1 ? smBtn('sw', '换一个切口（' + (idx + 1) + '/' + alts.length + '）', () => liveSet({ scriptAlt: (idx + 1) % alts.length }), '换一个切口（只改本地选中，不打网络）') : null),
         line('微信一句话切口', one.wechat, 'wx'),
         line('电话开口（前两句）', one.voice, 'vo'),
         line('加微信验证短语（≤38 字）', sp.wechatVerify, 'vf'),
         basis ? React.createElement('div', { key: 'bs', style: { fontSize: 10.5, color: T.text2, marginTop: 6, lineHeight: 1.5, whiteSpace: 'pre-wrap' } },
           '依据：' + (basis.source || basis.title || '营销资料库') + (basis.quote ? '\n原话参考：' + String(basis.quote).slice(0, 90) : '')) : null,
-        React.createElement('div', { key: 'badge', style: { fontSize: 10, color: T.text2, marginTop: 4 } }, '判断：' + (sp.contextBadge || '常规跟进判断') + ' · ' + one.source),
+        React.createElement('div', { key: 'badge', style: { fontSize: 10, color: T.text2, marginTop: 4 } }, '判断：' + (sp.contextBadge || '常规跟进判断') + ' · ' + String(one.source || '')),
         lo && lo.foundInGrowth ? React.createElement('div', { key: 'lo', style: { fontSize: 10.5, color: T.ok, marginTop: 4 } },
-          '线索来自 GR：《' + (lo['选题'] || lo['内容ID'] || '已发布内容') + '》' + (lo['钩子ID'] ? ' · ' + lo['钩子ID'] : '') + (lo['平台'] ? ' · ' + lo['平台'] : '')) : null,
+          '线索来自 GR：《' + String(lo['选题'] || lo['内容ID'] || '已发布内容') + '》' + (lo['钩子ID'] ? ' · ' + lo['钩子ID'] : '') + (lo['平台'] ? ' · ' + lo['平台'] : '')) : null,
         arts.length ? React.createElement('div', { key: 'arts', style: { marginTop: 6 } },
           React.createElement('div', { key: 'ah', style: { fontSize: 11, color: T.text2, fontWeight: 700 } }, '顺手发（GR 已发布干货）'),
           arts.map((a, i) => React.createElement('div', { key: 'a' + i, style: { display: 'flex', gap: 6, alignItems: 'center', marginTop: 3 } },
-            React.createElement('span', { key: 'at', style: { flex: 1, fontSize: 11.5, lineHeight: 1.45 } }, '《' + (a['选题'] || a['内容ID'] || '') + '》' + (a['平台'] ? ' · ' + a['平台'] : '')),
-            a['链接'] ? btn('lnk' + i, '📋 复制链接', () => liveCopy(a['链接']), { style: { fontSize: 10.5, padding: '1px 7px' } }) : null))) : null)
-    }    function liveFail(msg) { const n = (LIVE.failed || 0) + 1; liveSet({ phase: LIVE.listening ? 'recording' : 'idle', failed: n, err: msg + (n >= 3 ? '（连续失败：检查麦克风是否被别的程序占用，或把手机外放音量调大一点）' : '') }) }
+            React.createElement('span', { key: 'at', style: { flex: 1, fontSize: 11.5, lineHeight: 1.45, color: T.text1 } }, '《' + String(a['选题'] || a['内容ID'] || '') + '》' + (a['平台'] ? ' · ' + a['平台'] : '')),
+            a['链接'] ? smBtn('lnk' + i, '📋 复制链接', () => liveCopy(a['链接'])) : null))) : null)
+    }
+    function liveFail(msg) { const n = (LIVE.failed || 0) + 1; liveSet({ phase: LIVE.listening ? 'recording' : 'idle', failed: n, err: msg + (n >= 3 ? '（连续失败：检查麦克风是否被别的程序占用，或把手机外放音量调大一点）' : '') }) }
     // 🧪 诊断回传（2026-10-09.4）：浏览器半的现场只能靠它带出来（宿主写到 logs/live-check.log）
     //   用户不当测试员 —— 「开始通话」每次成败都会自己留一条；🧪 按钮还能真跑一遍整链
     function liveCheck(fields) { try { fetchData('sales.livecheck', Object.assign({ where: 'panel' }, fields || {})) } catch (e) {} }
@@ -3681,10 +3694,11 @@ function apply(ctx) {
       { name: 'shell.overlay', id: 'sales-live-panel', order: 20, label: 'AI-CRM通话记录台' },
       () => {
         // 渲染异常不往外抛（同看板 2026-10-08 事故口径）：抛出去会被宿主 abdicate 整条贡献
-        try { return LivePanel() } catch (e) {
+        // 2026-12-01：同上，LivePanel 当组件渲染，hooks 归属固定
+        try { return React.createElement(LivePanel) } catch (e) {
           try { console.error('[sales-live render] ' + liveErr(e), e) } catch (_) {}
           return React.createElement('div', { style: Object.assign({ position: 'fixed', left: 12, top: 64 + CLEARANCE, zIndex: 2147483599, background: '#1b1d22', border: '1px solid #c92a2a', borderRadius: 8, padding: 16, color: '#ff8787', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }, NO_DRAG) },
-            '[通话记录台渲染失败] ' + liveErr(e))
+            '[通话记录台渲染失败] ' + liveErr(e) + '\n' + String((e && e.stack) || '').slice(0, 1200))
         }
       },
     )))

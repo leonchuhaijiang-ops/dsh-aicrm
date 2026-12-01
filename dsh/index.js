@@ -226,7 +226,7 @@ const LIVE_CHECK_KEYS = [
 // 2026-10-21（用户 m01480 / m02018）：sale 面板右侧加 AI 对话框（模型可选 + 图片/文件多模态上传）。
 //   服务端半在 dsh/dock.js（组装+调模型）与 dsh/dock-attach.cjs（图片走宿主附件服务、文件就地抽文本）；
 //   新增 HTTP case `assistant`（= 第 33 个），只产文字 + 一张「可确认的写库动作」，**绝不直接写表**。
-const PLUGIN_REV = '2026.10.21.17'
+const PLUGIN_REV = '2026.12.01.1'
 
 function makeRunner(ctx) {
   const shell = ctx.shell
